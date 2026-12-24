@@ -54,7 +54,7 @@ def _web_search(query: str, max_results: int = 4) -> list[dict]:
     import time
     from ddgs import DDGS
 
-    for backend in ("bing", "duckduckgo", "brave", "startpage"):
+    for backend in ("bing", "yahoo", "duckduckgo"):
         try:
             rows = list(DDGS(timeout=8).text(query, max_results=max_results, backend=backend))
             if rows:
@@ -135,8 +135,10 @@ SYSTEM = (
     "GitHub repository using ONLY the provided search candidates.\n"
     "Rules:\n"
     "1. Copy `url` and `repo` VERBATIM from the candidates for that item. NEVER invent a URL or repo.\n"
-    "2. Only pick a match if the candidate clearly matches what the tool does. If no candidate fits, "
-    "leave `url` and `repo` empty.\n"
+    "2. Be strict: ONLY pick a `url` or `repo` if its title/description/homepage clearly matches "
+    "the SAME product and platform described in the video. Reject unrelated repos that merely share "
+    "a similar word or acronym (e.g. an Android library when the video is about web React/AI UI). "
+    "When unsure, leave `url` or `repo` empty.\n"
     "3. Prefer the official homepage/docs for `url`, and `owner/repo` for `repo` (you can fill both).\n"
     "4. If a matching candidate reveals the real spelling of a speech-to-text mishearing "
     "(e.g. spoken 'Super Base' -> 'Supabase'), put the official spelling in `canonical_name`."

@@ -19,7 +19,8 @@ actually made the system better (measured against a baseline, not assumed).
 | BC-003 | Speech-to-text mishears product names ("Ollama" → "Adama", "affectUI" → "Effect UI", "Kobra" → "Cobra", "shadcn" → "Shad Cien") | Improved by link lookup (`Cobra` → `kobra.systems`, `BUI` → `beui.dev`); still open for `Effect UI` vs `affectUI` | ✅ Better |
 | BC-004 | `tools` empty on "top 10 list" videos | Fixed (verified on M1: 10/10 libraries in 37 s) | ✅ Better |
 | BC-005 | Cards lack clickable URLs/repos when videos only say tool names | Fixed (`scanner/resolve.py` web + GitHub lookup) | ✅ Better |
-| BC-006 | `problem_solved` returned empty in v0.2 | Fixed (made required and placed right after `summary`) | ✅ Better |
+| BC-006 | `problem_solved` returned empty in v0.2 | Fixed (verified on M1) | ✅ Better |
+| BC-007 | Link resolver occasionally accepts unrelated GitHub repos with similar acronyms (`Effect UI` → `EffectiveAndroidUI`, `beUI` → `dxq613/bui`) | Tightened prompt + `yahoo` fallback; monitoring | ⏳ |
 
 ## Benchmark videos
 
@@ -35,7 +36,8 @@ actually made the system better (measured against a baseline, not assumed).
 | v0.1 baseline, cold (Mac M1 16 GB) | V1 | 152 s | ✅ Correct | ❌ 0 of 10 | 0 | 2 bare domains | First-run model loads; library names missing |
 | v0.1 baseline, warm (Mac M1 16 GB) | V1 | 108 s | ✅ Correct | ❌ 0 of 10 | 0 | 2 bare domains | Warm-cache M1 speed baseline |
 | v0.2 `recard` (Mac M1 16 GB) | V1 (card step) | 37 s | ✅ Correct | ✅ 10 of 10 (+2) | 0 | 2 bare domains | All 10 libraries itemized; `problem_solved` empty (BC-006) |
-| v0.3 `resolve` (dev CPU, `qwen3:8b`) | V1 (resolve step) | 405 s (CPU) | — | 10 of 10 (+2) | 0 | ✅ **10 verified HTTPS URLs** (9/10 libs + Claude Code) | Zero hallucinations; resolved `Cobra` → `kobra.systems`, `BUI` → `beui.dev`, `Horizon X` → `horizonx.so`, `Arc UI` → `uiarc.dev`, `Evil Charts` → `evilcharts.com`, etc. |
+| v0.3 `resolve` (dev CPU, `qwen3:8b`) | V1 (resolve step) | 405 s (CPU) | — | 10 of 10 (+2) | 0 | 10 verified HTTPS URLs | Zero hallucinations |
+| v0.3.1 `recard` + `resolve` (Mac M1 16 GB) | V1 (card + resolve) | 127 s | ✅ Correct | ✅ 10 of 10 (+2) | 6 (4 exact, 2 false positives) | 8 HTTPS URLs | Auto-corrected `HorizonX`, `beUI`, `Kobra`, `Evil Charts`; `problem_solved` filled; `Jakubantalik/Libraries.dev`, `ERCamilo/bencho`, `Jakubantalik/transitions.dev`, `legions-developer/evilcharts` exact |
 
 ---
 
@@ -100,4 +102,12 @@ actually made the system better (measured against a baseline, not assumed).
 - **Problem:** `problem_solved` was `""` even though v0.1 populated it.
 - **Cause:** `problem_solved` had `default=""` and was placed at the end of the JSON schema after the long `mentions` and `keywords` lists.
 - **Change:** Removed `default=""` (made it required) and moved `problem_solved` directly after `summary` in `scanner/card.py`.
-- **Verdict:** ✅ Better (structural fix; verify on next `recard`)
+- **Result:** Verified populated on M1 v0.3.1 (`UI development for AI applications, including animations, interactions, and integration with AI tools.`).
+- **Verdict:** ✅ Better
+
+### BC-007: Unrelated GitHub repos matched on short/similar names
+- **Found:** 2026-12-23, V1 `recard` + `resolve` run on the Mac.
+- **Problem:** `Effect UI` matched `pedrovgs/EffectiveAndroidUI` (an Android Java library) and `beUI` matched `dxq613/bui` (unrelated repo).
+- **Cause:** GitHub search queries by name alone and `qwen3:8b` was too permissive when picking a repo candidate. Also, `ddgs` retried dead backends (`duckduckgo`, `brave`, `startpage`) instead of `yahoo`, which worked cleanly on the Mac.
+- **Change:** Switched web search fallback order in `scanner/resolve.py` to `bing → yahoo → duckduckgo` and tightened the resolver prompt to reject repos that don't match the same product/platform.
+- **Verdict:** ⏳ (monitoring on next run)
