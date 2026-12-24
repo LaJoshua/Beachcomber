@@ -54,7 +54,7 @@ def _web_search(query: str, max_results: int = 4) -> list[dict]:
     import time
     from ddgs import DDGS
 
-    for backend in ("bing", "bing", "duckduckgo"):
+    for backend in ("bing", "duckduckgo", "brave", "startpage"):
         try:
             rows = list(DDGS(timeout=8).text(query, max_results=max_results, backend=backend))
             if rows:
@@ -68,7 +68,7 @@ def _web_search(query: str, max_results: int = 4) -> list[dict]:
                     if r.get("href")
                 ]
         except Exception:
-            time.sleep(0.6)
+            time.sleep(0.3)
             continue
     return []
 
@@ -104,26 +104,30 @@ def _gather_for_mention(name: str, what_it_is: str, existing_url: str) -> dict:
     return {"direct": direct, "web": web, "github": gh}
 
 
-def _allowed_from_candidates(cands: dict) -> tuple[set[str], set[str]]:
+def _allowed_from_candidates(cands: dict) -> tuple[set[str], set[str], str]:
     urls: set[str] = set()
     repos: set[str] = set()
+    blob_parts: list[str] = []
     if cands.get("direct"):
         urls.add(cands["direct"])
+        blob_parts.append(cands["direct"])
     for w in cands.get("web", []):
         u = w.get("url", "")
         if u:
             urls.add(u)
+            blob_parts.append(w.get("title", "") + " " + u)
             m = GH_URL_RE.match(u)
             if m:
                 repos.add(m.group(1).rstrip("/"))
     for g in cands.get("github", []):
         if g.get("repo"):
             repos.add(g["repo"])
+            blob_parts.append(g["repo"])
         if g.get("url"):
             urls.add(g["url"])
         if g.get("homepage"):
             urls.add(g["homepage"])
-    return urls, repos
+    return urls, repos, " ".join(blob_parts).lower()
 
 
 SYSTEM = (
@@ -152,6 +156,17 @@ def resolve_card(card: KnowledgeCard) -> KnowledgeCard:
         ]
         all_cands = [f.result() for f in futs]
 
+    n_web = sum(len(c["web"]) for c in all_cands)
+    n_gh = sum(len(c["github"]) for c in all_cands)
+    print(f"   found {n_web} web + {n_gh} GitHub candidates across {len(card.mentions)} mentions")
+
+    # Skip LLM pass if search returned zero candidates (only apply verified direct domains)
+    if n_web == 0 and n_gh == 0:
+        for m, c in zip(card.mentions, all_cands):
+            if not m.url and c["direct"]:
+                m.url = c["direct"]
+        return _sync_card_lists(card)
+
     # Build one compact prompt for all mentions so qwen3:8b only loads once
     lines: list[str] = []
     for idx, (m, c) in enumerate(zip(card.mentions, all_cands)):
@@ -175,22 +190,27 @@ def resolve_card(card: KnowledgeCard) -> KnowledgeCard:
     )
     batch = ResolvedBatch.model_validate_json(resp["message"]["content"])
 
-    # Apply verified matches (hard guardrail: URL/repo must exist in that item's candidates)
+    # Apply verified matches (hard guardrails: URL/repo must exist in that item's candidates,
+    # and canonical_name must appear in those candidates so names can never be swapped across items)
     for item in batch.items:
         if not (0 <= item.index < len(card.mentions)):
             continue
         m = card.mentions[item.index]
-        allowed_urls, allowed_repos = _allowed_from_candidates(all_cands[item.index])
+        allowed_urls, allowed_repos, cand_blob = _allowed_from_candidates(all_cands[item.index])
         if item.url and item.url in allowed_urls:
             m.url = item.url
         elif not m.url and all_cands[item.index]["direct"]:
             m.url = all_cands[item.index]["direct"]
         if item.repo and item.repo in allowed_repos:
             m.repo = item.repo
-        if item.canonical_name and (m.url or m.repo):
-            m.name = item.canonical_name.strip()
+        cname = item.canonical_name.strip()
+        if cname and (m.url or m.repo) and cname.lower() in cand_blob:
+            m.name = cname
 
-    # Rebuild top-level tools/urls/repos lists from updated mentions
+    return _sync_card_lists(card)
+
+
+def _sync_card_lists(card: KnowledgeCard) -> KnowledgeCard:
     card.tools = []
     for m in card.mentions:
         _add_unique(card.tools, m.name)
