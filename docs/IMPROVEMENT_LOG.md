@@ -21,6 +21,7 @@ actually made the system better (measured against a baseline, not assumed).
 | BC-005 | Cards lack clickable URLs/repos when videos only say tool names | Fixed (`scanner/resolve.py` web + GitHub lookup) | ✅ Better |
 | BC-006 | `problem_solved` returned empty in v0.2 | Fixed (verified on M1) | ✅ Better |
 | BC-007 | Link resolver occasionally accepts unrelated GitHub repos with similar acronyms (`Effect UI` → `EffectiveAndroidUI`, `beUI` → `dxq613/bui`) | Tightened prompt + `yahoo` fallback; monitoring | ⏳ |
+| BC-008 | Keyword-only search misses vague memories and FTS5 breaks on punctuation; no way to batch-import 1,000+ saved videos | Fixed on `feat/step2-batch-vector-search` (local `nomic-embed-text` hybrid search + TikTok/IG export queue) | ✅ Better |
 
 ## Benchmark videos
 
@@ -111,3 +112,13 @@ actually made the system better (measured against a baseline, not assumed).
 - **Cause:** GitHub search queries by name alone and `qwen3:8b` was too permissive when picking a repo candidate. Also, `ddgs` retried dead backends (`duckduckgo`, `brave`, `startpage`) instead of `yahoo`, which worked cleanly on the Mac.
 - **Change:** Switched web search fallback order in `scanner/resolve.py` to `bing → yahoo → duckduckgo` and tightened the resolver prompt to reject repos that don't match the same product/platform.
 - **Verdict:** ⏳ (monitoring on next run)
+
+### BC-008: Vague-memory search & 1,000+ video batch import (Step 2)
+- **Found:** 2026-12-24, roadmap milestone on branch `feat/step2-batch-vector-search`.
+- **Problem:** FTS5 keyword search misses paraphrases ("remembering old bash commands across computers" vs "Atuin shell history") and threw syntax errors on punctuation (`C++ / evilcharts?!`). No resumable way to ingest TikTok/Instagram JSON exports.
+- **Change:**
+  - `scanner/embed.py` + `scanner/db.py`: Local embeddings via Ollama (`nomic-embed-text`, stored as L2-normalized `float32` BLOBs in SQLite, searched via numpy dot product — zero native SQLite extension issues), Reciprocal Rank Fusion hybrid search, safe FTS5 tokenization, and automatic `mentions` column migration for existing DBs.
+  - `scanner/importer.py`: Parses TikTok JSON (`Activity` & `Your Activity`, `tiktokv.com` normalization), Instagram JSON (`saved_posts.json` / `saved_collections.json` or unzipped export directory), and `.txt`/`.csv` lists with canonical-ID deduplication.
+  - `scanner/batch.py` + `scanner/cli.py`: Resumable SQLite `queue` table, `import`, `batch` (Ctrl+C safe, polite delay, ETA, skips photo-only/deleted posts vs retries transient failures), `reindex`, `status`, and hybrid `search`.
+- **Result:** Verified end-to-end on dev machine: old-schema DB migrated cleanly; 3 cards embedded in 0.6 s; 4/4 vague-memory and punctuation queries ranked the exact target video #1 (cosine similarities 0.63–0.75); TikTok + Instagram export parsers and dedup passed all assertions.
+- **Verdict:** ✅ Better (keyword-only + single URL → hybrid semantic search + resumable batch queue)
