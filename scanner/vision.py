@@ -1,5 +1,6 @@
 """Read on-screen text (repo names, URLs, commands) from sampled frames with a local VLM."""
 import json
+import re
 import subprocess
 import tempfile
 from pathlib import Path
@@ -30,10 +31,10 @@ def sample_frames(video: Path, n: int = config.MAX_FRAMES) -> list[Path]:
     dur = _duration(video)
     if dur <= 0:
         return []
+    times = pick_timestamps(dur, scene_changes(video), n)
     tmp = Path(tempfile.mkdtemp())
     frames = []
-    for i in range(n):
-        t = dur * (i + 0.5) / n
+    for i, t in enumerate(times):
         out = tmp / f"frame_{i:02d}.jpg"
         subprocess.run(
             ["ffmpeg", "-y", "-loglevel", "error", "-ss", f"{t:.2f}", "-i", str(video),
@@ -43,6 +44,32 @@ def sample_frames(video: Path, n: int = config.MAX_FRAMES) -> list[Path]:
         if out.exists():
             frames.append(out)
     return frames
+
+
+def scene_changes(video: Path, threshold: float = config.SCENE_THRESHOLD) -> list[float]:
+    """Timestamps (s) where the picture changes a lot, e.g. a new list item appears."""
+    proc = subprocess.run(
+        ["ffmpeg", "-hide_banner", "-i", str(video), "-an",
+         "-vf", f"select='gt(scene,{threshold})',showinfo", "-f", "null", "-"],
+        capture_output=True, text=True, check=False,
+    )
+    return [float(m) for m in re.findall(r"pts_time:([0-9.]+)", proc.stderr)]
+
+
+def pick_timestamps(dur: float, cuts: list[float], n: int, settle: float = 0.6) -> list[float]:
+    """Choose up to n frame times: just after scene cuts (text has settled), topped up
+    with evenly spaced times so long static shots are still covered."""
+    cand = [min(c + settle, dur - 0.1) for c in cuts]
+    if len(cand) > n:  # too many cuts: keep an evenly spread subset
+        step = len(cand) / n
+        cand = [cand[int(i * step)] for i in range(n)]
+    for i in range(n):  # top up with even samples not too close to existing ones
+        if len(cand) >= n:
+            break
+        t = dur * (i + 0.5) / n
+        if all(abs(t - c) > dur / (2 * n) for c in cand):
+            cand.append(t)
+    return sorted(cand)[:n]
 
 
 def read_screen_text(video: Path) -> str:

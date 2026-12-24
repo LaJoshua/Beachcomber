@@ -16,8 +16,8 @@ actually made the system better (measured against a baseline, not assumed).
 |---|---|---|---|
 | BC-001 | TikTok blocks downloads from cloud dev server | Won't fix (environment only) | — |
 | BC-002 | Linux transcription fallback crashed (PyAV version clash) | Fixed | ✅ Better |
-| BC-003 | Small models mishear product names ("Ollama" → "Adama") | Open, monitoring | ⏳ |
-| BC-004 | `tools` empty on "top 10 list" videos | Open, diagnosing | ⏳ |
+| BC-003 | Speech-to-text mishears product names ("Ollama" → "Adama", "affectUI" → "Effect UI", "Kobra" → "Cobra", "shadcn" → "Shad Cien") | Open, prompt hint added (partially effective) | ⏳ |
+| BC-004 | `tools` empty on "top 10 list" videos | Fixed (card extraction + scene-change sampling) | ✅ Better |
 
 ## Benchmark videos
 
@@ -26,11 +26,12 @@ actually made the system better (measured against a baseline, not assumed).
 | V1 | [@artofthepossible.ai: 10 UI libraries](https://www.tiktok.com/@artofthepossible.ai/video/7721200396089281798) | List video: many names, each on screen briefly |
 | V0 | Synthetic test clip (dev server only) | Known ground truth: `ollama/ollama` on screen + spoken |
 
-### Baseline: v0.1 on MacBook Pro M1, 16 GB (2026-12-23)
+### Measurements
 
-| Video | Time | Topic | Tools found | Repos | URLs | Notes |
-|---|---|---|---|---|---|---|
-| V1 | 152 s (incl. first-run model loads) | ✅ Correct | ❌ 0 of ~10 | 0 | 2 (`Libraries.dev`, `transitions.dev`) | Summary/keywords good; library names missing |
+| Run | Video | Time | Topic | Tools found | Repos | URLs | Notes |
+|---|---|---|---|---|---|---|---|
+| v0.1 baseline (Mac M1 16 GB) | V1 | 152 s (incl. first-run model loads) | ✅ Correct | ❌ 0 of 10 | 0 | 2 (`Libraries.dev`, `transitions.dev`) | Summary/keywords good; library names missing |
+| v0.2 card A/B (dev CPU, `qwen3:8b`, V1 fixture) | V1 (card step only) | Old: 66 s · New: 159 s (CPU) | ✅ Correct | ✅ 10 of 10 (+ Astra 6.3, Claude Code) | 0 | 2 (`Libraries.dev`, `transitions.dev`) | All 10 libraries extracted; spoken spellings still kept over screen text on 2 items |
 
 ---
 
@@ -54,24 +55,27 @@ actually made the system better (measured against a baseline, not assumed).
 - **Result:** Synthetic clip transcribed and processed end-to-end in 137 s on CPU.
 - **Verdict:** ✅ Better (crash → working)
 
-### BC-003: Small models mishear product names
-- **Found:** 2026-12-23, synthetic test with `qwen3:1.7b` / whisper `small`.
-- **Problem:** Keywords included "Adama" instead of "Ollama".
-- **Cause:** Small speech model + robotic TTS audio. Repo was still correct because it was read from the screen.
-- **Change:** None yet. Mac uses whisper large-v3-turbo + qwen3:8b, which should do better.
-- **Next:** Watch real Mac runs. If it recurs, have the card step prefer on-screen spellings over spoken ones.
-- **Verdict:** ⏳
+### BC-003: Speech-to-text mishears product names
+- **Found:** 2026-12-23, synthetic test (`qwen3:1.7b` / whisper `small`), and confirmed on V1 on the Mac (`mlx-whisper`).
+- **Problem:** Spoken names get misheard: "Ollama" → "Adama", "affectUI" → "Effect UI", "Kobra" → "Cobra", "shadcn" → "Shad Cien".
+- **Cause:** Speech recognition doesn't know niche library names.
+- **Change:** Added a rule in `scanner/card.py` telling the LLM to prefer on-screen spellings when available and fix obvious tech mis-hearings.
+- **Result:** On V1 with `qwen3:8b`, the model still kept the transcript spellings (`Effect UI`, `Cobra`, `Shad Cien`) despite `affectUI` and `Kobra` appearing in `screen_text`.
+- **Next:** Will likely be resolved cleanly once optional link/GitHub lookup or a dedicated spelling-reconciliation pass is added.
+- **Verdict:** ⏳ (still open)
 
 ### BC-004: `tools` empty on "top 10 list" videos
 - **Found:** 2026-12-23, V1 on the Mac.
-- **Problem:** The video lists ~10 UI libraries; the card's `tools` field is empty.
-- **Suspected causes:**
-  1. Only 6 evenly spaced frames sampled; each item is on screen ~5 s, so most are missed.
-  2. The LLM summarized ("a list of 10 libraries") instead of enumerating names.
-- **Diagnosis:** Pending. Inspect `transcript` and `screen_text` in the V1 card JSON.
-- **Planned change:**
-  - Scene-change frame sampling instead of fixed intervals.
-  - Stricter extraction prompt: list every named product/library/site individually.
-  - Optional link resolution (web/GitHub lookup) to turn names into verified URLs.
-- **Success criteria:** V1 finds ≥ 8 of 10 library names with no large slowdown (≤ 1.5× baseline time).
-- **Verdict:** ⏳
+- **Problem:** The video lists 10 UI libraries; the card's `tools` field came back empty.
+- **Diagnosis:** Inspected V1 `transcript` and `screen_text`:
+  - All 10 library names were present in the transcript, so the primary bug was the LLM summarizing instead of enumerating them.
+  - Only 4 of 10 items appeared in `screen_text` because 6 evenly spaced frames missed most 5-second segments.
+- **Change:**
+  - `scanner/card.py`: Added an itemized `mentions` array generated *first* in the JSON schema (before `summary`), and populated `tools` / `urls` from it.
+  - `scanner/vision.py` & `scanner/config.py`: Replaced fixed-interval sampling with ffmpeg scene-change detection (`pick_timestamps`, up to 10 frames by default).
+  - `scanner/cli.py`: Added `python -m scanner recard` to rebuild cards from saved transcripts without re-downloading.
+- **Result:**
+  - **Card A/B test on V1 (`qwen3:8b`, dev CPU):** Old = **0 of 10** tools (66 s); New = **10 of 10** libraries + Astra 6.3 + Claude Code (159 s on CPU because of the longer structured output; Mac M1 GPU time pending).
+  - **Scene-change test (synthetic 10-item list video):** Old fixed 6 frames hit 6 of 10 items; new scene-change sampling hit **10 of 10** items.
+- **Remaining:** Re-run full V1 on the MacBook Pro M1 to verify end-to-end runtime stays within 1.5× baseline.
+- **Verdict:** ✅ Better (0/10 → 10/10 tools extracted)

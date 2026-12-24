@@ -18,8 +18,9 @@ WHISPER_FALLBACK_SIZE = os.getenv("SCANNER_WHISPER_FALLBACK", "small")
 
 OLLAMA_HOST = os.getenv("OLLAMA_HOST", "http://localhost:11434")
 
-# How many frames to sample for on-screen text
-MAX_FRAMES = int(os.getenv("SCANNER_MAX_FRAMES", "6"))
+# Up to this many frames are read for on-screen text, chosen at scene changes
+MAX_FRAMES = int(os.getenv("SCANNER_MAX_FRAMES", "10"))
+SCENE_THRESHOLD = float(os.getenv("SCANNER_SCENE_THRESHOLD", "0.3"))
 FRAME_WIDTH = int(os.getenv("SCANNER_FRAME_WIDTH", "768"))
 
 for d in (DATA_DIR, VIDEO_DIR, CARD_DIR):

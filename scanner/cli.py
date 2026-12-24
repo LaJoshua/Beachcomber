@@ -42,16 +42,47 @@ def cmd_process(args):
 
     print("🧠 Building knowledge card…")
     card = build_card(info.description, transcript, screen_text, info.uploader)
-
-    db.save(conn, info, transcript, screen_text, card)
-    out = config.CARD_DIR / f"{info.platform}_{info.video_id}.json"
-    out.write_text(json.dumps({"url": info.url, **card.model_dump(),
-                               "transcript": transcript, "screen_text": screen_text}, indent=2))
+    out = _save(conn, info, transcript, screen_text, card)
     if not args.keep_video:
         info.path.unlink(missing_ok=True)
 
     print(f"\n✅ Done in {time.time() - t0:.0f}s → {out}\n")
     print(json.dumps({"url": info.url, **card.model_dump()}, indent=2))
+
+
+def _save(conn, info, transcript, screen_text, card):
+    db.save(conn, info, transcript, screen_text, card)
+    out = config.CARD_DIR / f"{info.platform}_{info.video_id}.json"
+    out.write_text(json.dumps({
+        "url": info.url, "platform": info.platform, "video_id": info.video_id,
+        "uploader": info.uploader, "duration": info.duration, "caption": info.description,
+        **card.model_dump(), "transcript": transcript, "screen_text": screen_text,
+    }, indent=2))
+    return out
+
+
+def cmd_recard(args):
+    """Rebuild cards from saved transcript + screen text (no download/transcription)."""
+    from pathlib import Path
+
+    from .card import build_card
+    from .download import VideoInfo
+
+    conn = db.connect()
+    paths = [Path(p) for p in args.cards] or sorted(config.CARD_DIR.glob("*.json"))
+    for p in paths:
+        d = json.loads(p.read_text())
+        platform, _, vid = p.stem.partition("_")
+        info = VideoInfo(url=d["url"], video_id=d.get("video_id", vid), platform=d.get("platform", platform),
+                         path=p, uploader=d.get("uploader", ""), duration=d.get("duration", 0),
+                         description=d.get("caption", ""))
+        t0 = time.time()
+        print(f"🧠 Rebuilding {p.name}…")
+        card = build_card(info.description, d.get("transcript", ""), d.get("screen_text", ""), info.uploader)
+        _save(conn, info, d.get("transcript", ""), d.get("screen_text", ""), card)
+        print(f"✅ {time.time() - t0:.0f}s · {len(card.tools)} tools: {', '.join(card.tools)}")
+        if args.verbose:
+            print(json.dumps(card.model_dump(), indent=2))
 
 
 def cmd_search(args):
@@ -77,6 +108,11 @@ def main():
     pp.add_argument("--keep-video", action="store_true")
     pp.add_argument("--no-vision", action="store_true", help="Skip on-screen text (faster)")
     pp.set_defaults(func=cmd_process)
+
+    pr = sub.add_parser("recard", help="Rebuild cards from saved transcripts (all cards if none given)")
+    pr.add_argument("cards", nargs="*", help="Card JSON files (default: all in data/cards)")
+    pr.add_argument("-v", "--verbose", action="store_true", help="Print the full card")
+    pr.set_defaults(func=cmd_recard)
 
     ps = sub.add_parser("search", help="Keyword search your processed videos")
     ps.add_argument("query")
