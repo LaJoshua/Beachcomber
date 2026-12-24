@@ -52,6 +52,10 @@ Models are loaded one at a time and unloaded after each step. Override via env v
 | `SCANNER_VISION_MODEL` | `qwen2.5vl:7b` | `qwen2.5vl:3b` |
 | `SCANNER_MAX_FRAMES` | `6` | `3` |
 
+## Improvement log
+
+Problems, changes, fixes and before/after results are tracked in [docs/IMPROVEMENT_LOG.md](docs/IMPROVEMENT_LOG.md).
+
 ## Roadmap
 
 1. ✅ Single video → knowledge card
