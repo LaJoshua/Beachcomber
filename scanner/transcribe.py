@@ -28,7 +28,14 @@ def transcribe(video: Path) -> str:
         result = mlx_whisper.transcribe(str(audio), path_or_hf_repo=config.WHISPER_MODEL)
         return result.get("text", "").strip()
 
+    import numpy as np
     from faster_whisper import WhisperModel
+    raw = subprocess.run(
+        ["ffmpeg", "-loglevel", "error", "-i", str(audio), "-f", "f32le", "-ac", "1",
+         "-ar", "16000", "-"],
+        capture_output=True, check=True,
+    ).stdout
+    samples = np.frombuffer(raw, dtype=np.float32)
     model = WhisperModel(config.WHISPER_FALLBACK_SIZE, device="auto", compute_type="int8")
-    segments, _ = model.transcribe(str(audio), vad_filter=True)
+    segments, _ = model.transcribe(samples, vad_filter=True)
     return " ".join(s.text.strip() for s in segments).strip()
