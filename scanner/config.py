@@ -23,5 +23,9 @@ MAX_FRAMES = int(os.getenv("SCANNER_MAX_FRAMES", "10"))
 SCENE_THRESHOLD = float(os.getenv("SCANNER_SCENE_THRESHOLD", "0.3"))
 FRAME_WIDTH = int(os.getenv("SCANNER_FRAME_WIDTH", "768"))
 
+# Optional link resolution (set SCANNER_RESOLVE=0 or pass --no-resolve to stay 100% offline)
+RESOLVE_LINKS = os.getenv("SCANNER_RESOLVE", "1").lower() not in ("0", "false", "no")
+GITHUB_TOKEN = os.getenv("GITHUB_TOKEN", "")
+
 for d in (DATA_DIR, VIDEO_DIR, CARD_DIR):
     d.mkdir(parents=True, exist_ok=True)

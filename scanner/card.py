@@ -11,6 +11,7 @@ class Mention(BaseModel):
     name: str = Field(description="Exact product/library/tool/site name, using the ON-SCREEN spelling when available")
     what_it_is: str = Field(description="One short phrase: what it is or what it's good for, per the video")
     url: str = Field(default="", description="URL only if literally shown or said in the video, else empty")
+    repo: str = Field(default="", description="GitHub repo (owner/repo) if known or resolved, else empty")
 
 
 class KnowledgeCard(BaseModel):
@@ -23,11 +24,11 @@ class KnowledgeCard(BaseModel):
     )
     topic: str = Field(description="Short title of what the video is about")
     summary: str = Field(description="2-4 sentence summary")
+    problem_solved: str = Field(description="1-2 sentences: what problem this helps with, in plain words")
     category: str = Field(description="e.g. AI tool, dev tool, library, tutorial, hardware, news, other")
     repos: list[str] = Field(default_factory=list, description="GitHub repos as owner/repo if shown or said")
     urls: list[str] = Field(default_factory=list, description="Websites or URLs shown or said")
     keywords: list[str] = Field(default_factory=list, description="Search keywords, incl. synonyms")
-    problem_solved: str = Field(default="", description="What problem this helps with, in plain words")
     tools: list[str] = Field(default_factory=list, description="Filled automatically from mentions")
 
 
@@ -71,11 +72,13 @@ def build_card(caption: str, transcript: str, screen_text: str, uploader: str = 
     )
     card = KnowledgeCard.model_validate_json(resp["message"]["content"])
 
-    # Derive tools/urls from the itemized mentions
+    # Derive tools/urls/repos from the itemized mentions
     for m in card.mentions:
         _add_unique(card.tools, m.name)
         if m.url:
             _add_unique(card.urls, m.url)
+        if m.repo:
+            _add_unique(card.repos, m.repo)
 
     # Safety net: add any URLs / repos literally seen in the text that the model missed
     raw = f"{caption}\n{screen_text}"

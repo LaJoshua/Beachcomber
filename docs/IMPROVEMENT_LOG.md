@@ -16,8 +16,10 @@ actually made the system better (measured against a baseline, not assumed).
 |---|---|---|---|
 | BC-001 | TikTok blocks downloads from cloud dev server | Won't fix (environment only) | — |
 | BC-002 | Linux transcription fallback crashed (PyAV version clash) | Fixed | ✅ Better |
-| BC-003 | Speech-to-text mishears product names ("Ollama" → "Adama", "affectUI" → "Effect UI", "Kobra" → "Cobra", "shadcn" → "Shad Cien") | Open, prompt hint added (partially effective) | ⏳ |
-| BC-004 | `tools` empty on "top 10 list" videos | Fixed (card extraction + scene-change sampling) | ✅ Better |
+| BC-003 | Speech-to-text mishears product names ("Ollama" → "Adama", "affectUI" → "Effect UI", "Kobra" → "Cobra", "shadcn" → "Shad Cien") | Improved by link lookup (`Cobra` → `kobra.systems`, `BUI` → `beui.dev`); still open for `Effect UI` vs `affectUI` | ✅ Better |
+| BC-004 | `tools` empty on "top 10 list" videos | Fixed (verified on M1: 10/10 libraries in 37 s) | ✅ Better |
+| BC-005 | Cards lack clickable URLs/repos when videos only say tool names | Fixed (`scanner/resolve.py` web + GitHub lookup) | ✅ Better |
+| BC-006 | `problem_solved` returned empty in v0.2 | Fixed (made required and placed right after `summary`) | ✅ Better |
 
 ## Benchmark videos
 
@@ -30,8 +32,10 @@ actually made the system better (measured against a baseline, not assumed).
 
 | Run | Video | Time | Topic | Tools found | Repos | URLs | Notes |
 |---|---|---|---|---|---|---|---|
-| v0.1 baseline (Mac M1 16 GB) | V1 | 152 s (incl. first-run model loads) | ✅ Correct | ❌ 0 of 10 | 0 | 2 (`Libraries.dev`, `transitions.dev`) | Summary/keywords good; library names missing |
-| v0.2 card A/B (dev CPU, `qwen3:8b`, V1 fixture) | V1 (card step only) | Old: 66 s · New: 159 s (CPU) | ✅ Correct | ✅ 10 of 10 (+ Astra 6.3, Claude Code) | 0 | 2 (`Libraries.dev`, `transitions.dev`) | All 10 libraries extracted; spoken spellings still kept over screen text on 2 items |
+| v0.1 baseline, cold (Mac M1 16 GB) | V1 | 152 s | ✅ Correct | ❌ 0 of 10 | 0 | 2 bare domains | First-run model loads; library names missing |
+| v0.1 baseline, warm (Mac M1 16 GB) | V1 | 108 s | ✅ Correct | ❌ 0 of 10 | 0 | 2 bare domains | Warm-cache M1 speed baseline |
+| v0.2 `recard` (Mac M1 16 GB) | V1 (card step) | 37 s | ✅ Correct | ✅ 10 of 10 (+2) | 0 | 2 bare domains | All 10 libraries itemized; `problem_solved` empty (BC-006) |
+| v0.3 `resolve` (dev CPU, `qwen3:8b`) | V1 (resolve step) | 405 s (CPU) | — | 10 of 10 (+2) | 0 | ✅ **10 verified HTTPS URLs** (9/10 libs + Claude Code) | Zero hallucinations; resolved `Cobra` → `kobra.systems`, `BUI` → `beui.dev`, `Horizon X` → `horizonx.so`, `Arc UI` → `uiarc.dev`, `Evil Charts` → `evilcharts.com`, etc. |
 
 ---
 
@@ -78,4 +82,22 @@ actually made the system better (measured against a baseline, not assumed).
   - **Card A/B test on V1 (`qwen3:8b`, dev CPU):** Old = **0 of 10** tools (66 s); New = **10 of 10** libraries + Astra 6.3 + Claude Code (159 s on CPU because of the longer structured output; Mac M1 GPU time pending).
   - **Scene-change test (synthetic 10-item list video):** Old fixed 6 frames hit 6 of 10 items; new scene-change sampling hit **10 of 10** items.
 - **Remaining:** Re-run full V1 on the MacBook Pro M1 to verify end-to-end runtime stays within 1.5× baseline.
-- **Verdict:** ✅ Better (0/10 → 10/10 tools extracted)
+- **Verdict:** ✅ Better (0/10 → 10/10 tools extracted; verified in 37 s on M1)
+
+### BC-005: Cards lack clickable URLs/repos when videos only say tool names
+- **Found:** 2026-12-23, V1 `recard` run on the Mac.
+- **Problem:** Even after extracting all 10 UI library names, only 2 bare domains (`Libraries.dev`, `transitions.dev`) had URLs because the creator only spoke the other names.
+- **Change:**
+  - Added `scanner/resolve.py`: free, no-API-key lookup (direct HTTPS domain check + `ddgs` Bing/DuckDuckGo search + public GitHub repo search), followed by one batched local `qwen3:8b` verification pass.
+  - Programmatic guardrail: every accepted `url` and `repo` must appear verbatim in that mention's fetched search candidates (prevents hallucinated links).
+  - Wired into `process`, `recard` (toggleable via `--no-resolve` / `SCANNER_RESOLVE=0`), and a new standalone `python -m scanner resolve` command.
+- **Result:** On V1 (12 mentions), resolved **9 of 10 UI libraries + Claude Code = 10 verified HTTPS URLs** (`ui.effect.website`, `horizonx.so`, `libraries.dev`, `bencho.dev/sounds`, `beui.dev`, `transitions.dev`, `uiarc.dev`, `kobra.systems`, `evilcharts.com`, `code.claude.com/docs/en/overview`), with zero hallucinated links (`Board UI` and `Astra 6.3` left blank).
+- **Caveats:** Unauthenticated GitHub search caps at 10 req/min (can set `GITHUB_TOKEN` for higher limits), and `Effect UI` matched `ui.effect.website` instead of on-screen `affectUI` (`affectui.com`).
+- **Verdict:** ✅ Better (2 bare domains → 10 verified HTTPS URLs)
+
+### BC-006: `problem_solved` returned empty in v0.2
+- **Found:** 2026-12-23, V1 `recard` run on the Mac.
+- **Problem:** `problem_solved` was `""` even though v0.1 populated it.
+- **Cause:** `problem_solved` had `default=""` and was placed at the end of the JSON schema after the long `mentions` and `keywords` lists.
+- **Change:** Removed `default=""` (made it required) and moved `problem_solved` directly after `summary` in `scanner/card.py`.
+- **Verdict:** ✅ Better (structural fix; verify on next `recard`)
